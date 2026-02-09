@@ -1,0 +1,244 @@
+import React, { createContext, useContext, useState, useCallback, useRef, useEffect, useMemo, ReactNode } from 'react';
+import * as Haptics from 'expo-haptics';
+import {
+  TimerSettings,
+  FocusSession,
+  TaskItem,
+  DEFAULT_SETTINGS,
+  getSettings,
+  saveSettings,
+  getSessions,
+  addSession,
+  getTasks,
+  addTask as storageAddTask,
+  deleteTask as storageDeleteTask,
+  updateTask,
+  formatTime,
+} from './storage';
+
+type TimerMode = 'focus' | 'shortBreak' | 'longBreak';
+
+interface TimerContextValue {
+  timeRemaining: number;
+  totalTime: number;
+  isRunning: boolean;
+  mode: TimerMode;
+  completedSessions: number;
+  currentTask: TaskItem | null;
+  tasks: TaskItem[];
+  sessions: FocusSession[];
+  settings: TimerSettings;
+  formattedTime: string;
+  progress: number;
+  start: () => void;
+  pause: () => void;
+  reset: () => void;
+  skip: () => void;
+  setCurrentTask: (task: TaskItem | null) => void;
+  addNewTask: (name: string) => Promise<TaskItem>;
+  removeTask: (id: string) => Promise<void>;
+  updateSettings: (settings: TimerSettings) => Promise<void>;
+  refreshData: () => Promise<void>;
+}
+
+const TimerContext = createContext<TimerContextValue | null>(null);
+
+export function TimerProvider({ children }: { children: ReactNode }) {
+  const [settings, setSettings] = useState<TimerSettings>(DEFAULT_SETTINGS);
+  const [timeRemaining, setTimeRemaining] = useState(DEFAULT_SETTINGS.focusDuration);
+  const [isRunning, setIsRunning] = useState(false);
+  const [mode, setMode] = useState<TimerMode>('focus');
+  const [completedSessions, setCompletedSessions] = useState(0);
+  const [currentTask, setCurrentTask] = useState<TaskItem | null>(null);
+  const [tasks, setTasks] = useState<TaskItem[]>([]);
+  const [sessions, setSessions] = useState<FocusSession[]>([]);
+  const intervalRef = useRef<ReturnType<typeof setInterval> | null>(null);
+  const settingsRef = useRef(settings);
+  const modeRef = useRef(mode);
+  const completedRef = useRef(completedSessions);
+  const currentTaskRef = useRef(currentTask);
+
+  useEffect(() => { settingsRef.current = settings; }, [settings]);
+  useEffect(() => { modeRef.current = mode; }, [mode]);
+  useEffect(() => { completedRef.current = completedSessions; }, [completedSessions]);
+  useEffect(() => { currentTaskRef.current = currentTask; }, [currentTask]);
+
+  const totalTime = useMemo(() => {
+    switch (mode) {
+      case 'focus': return settings.focusDuration;
+      case 'shortBreak': return settings.shortBreakDuration;
+      case 'longBreak': return settings.longBreakDuration;
+    }
+  }, [mode, settings]);
+
+  const progress = totalTime > 0 ? 1 - (timeRemaining / totalTime) : 0;
+  const formattedTime = formatTime(timeRemaining);
+
+  useEffect(() => {
+    (async () => {
+      const [s, t, sess] = await Promise.all([getSettings(), getTasks(), getSessions()]);
+      setSettings(s);
+      setTasks(t);
+      setSessions(sess);
+      setTimeRemaining(s.focusDuration);
+    })();
+  }, []);
+
+  const refreshData = useCallback(async () => {
+    const [t, sess] = await Promise.all([getTasks(), getSessions()]);
+    setTasks(t);
+    setSessions(sess);
+  }, []);
+
+  const handleSessionComplete = useCallback(async () => {
+    const currentMode = modeRef.current;
+    const currentSettings = settingsRef.current;
+    const task = currentTaskRef.current;
+
+    Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
+
+    if (currentMode === 'focus') {
+      const session: FocusSession = {
+        id: Date.now().toString() + Math.random().toString(36).substr(2, 9),
+        taskName: task?.name || 'Focus',
+        duration: currentSettings.focusDuration,
+        completedAt: Date.now(),
+        type: 'focus',
+      };
+      await addSession(session);
+
+      if (task) {
+        await updateTask(task.id, {
+          totalFocusTime: task.totalFocusTime + currentSettings.focusDuration,
+          sessionsCompleted: task.sessionsCompleted + 1,
+        });
+      }
+
+      const newCompleted = completedRef.current + 1;
+      setCompletedSessions(newCompleted);
+
+      const isLongBreak = newCompleted % currentSettings.sessionsBeforeLongBreak === 0;
+      const nextMode = isLongBreak ? 'longBreak' : 'shortBreak';
+      const nextDuration = isLongBreak ? currentSettings.longBreakDuration : currentSettings.shortBreakDuration;
+
+      setMode(nextMode);
+      setTimeRemaining(nextDuration);
+      setIsRunning(currentSettings.autoStartBreaks);
+
+      await refreshData();
+    } else {
+      setMode('focus');
+      setTimeRemaining(currentSettings.focusDuration);
+      setIsRunning(currentSettings.autoStartFocus);
+    }
+  }, [refreshData]);
+
+  useEffect(() => {
+    if (isRunning) {
+      intervalRef.current = setInterval(() => {
+        setTimeRemaining(prev => {
+          if (prev <= 1) {
+            clearInterval(intervalRef.current!);
+            intervalRef.current = null;
+            setIsRunning(false);
+            handleSessionComplete();
+            return 0;
+          }
+          return prev - 1;
+        });
+      }, 1000);
+    } else if (intervalRef.current) {
+      clearInterval(intervalRef.current);
+      intervalRef.current = null;
+    }
+    return () => {
+      if (intervalRef.current) clearInterval(intervalRef.current);
+    };
+  }, [isRunning, handleSessionComplete]);
+
+  const start = useCallback(() => {
+    Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium);
+    setIsRunning(true);
+  }, []);
+
+  const pause = useCallback(() => {
+    Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
+    setIsRunning(false);
+  }, []);
+
+  const reset = useCallback(() => {
+    Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
+    setIsRunning(false);
+    setTimeRemaining(totalTime);
+  }, [totalTime]);
+
+  const skip = useCallback(() => {
+    Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium);
+    setIsRunning(false);
+    if (mode === 'focus') {
+      const isLongBreak = (completedSessions + 1) % settings.sessionsBeforeLongBreak === 0;
+      setMode(isLongBreak ? 'longBreak' : 'shortBreak');
+      setTimeRemaining(isLongBreak ? settings.longBreakDuration : settings.shortBreakDuration);
+    } else {
+      setMode('focus');
+      setTimeRemaining(settings.focusDuration);
+    }
+  }, [mode, completedSessions, settings]);
+
+  const addNewTask = useCallback(async (name: string) => {
+    const task = await storageAddTask(name);
+    setTasks(prev => [...prev, task]);
+    return task;
+  }, []);
+
+  const removeTask = useCallback(async (id: string) => {
+    await storageDeleteTask(id);
+    setTasks(prev => prev.filter(t => t.id !== id));
+    if (currentTask?.id === id) setCurrentTask(null);
+  }, [currentTask]);
+
+  const updateSettingsHandler = useCallback(async (newSettings: TimerSettings) => {
+    await saveSettings(newSettings);
+    setSettings(newSettings);
+    if (!isRunning) {
+      if (mode === 'focus') setTimeRemaining(newSettings.focusDuration);
+      else if (mode === 'shortBreak') setTimeRemaining(newSettings.shortBreakDuration);
+      else setTimeRemaining(newSettings.longBreakDuration);
+    }
+  }, [isRunning, mode]);
+
+  const value = useMemo(() => ({
+    timeRemaining,
+    totalTime,
+    isRunning,
+    mode,
+    completedSessions,
+    currentTask,
+    tasks,
+    sessions,
+    settings,
+    formattedTime,
+    progress,
+    start,
+    pause,
+    reset,
+    skip,
+    setCurrentTask,
+    addNewTask,
+    removeTask,
+    updateSettings: updateSettingsHandler,
+    refreshData,
+  }), [timeRemaining, totalTime, isRunning, mode, completedSessions, currentTask, tasks, sessions, settings, formattedTime, progress, start, pause, reset, skip, addNewTask, removeTask, updateSettingsHandler, refreshData]);
+
+  return (
+    <TimerContext.Provider value={value}>
+      {children}
+    </TimerContext.Provider>
+  );
+}
+
+export function useTimer() {
+  const ctx = useContext(TimerContext);
+  if (!ctx) throw new Error('useTimer must be used within TimerProvider');
+  return ctx;
+}
