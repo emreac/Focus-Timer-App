@@ -50,7 +50,42 @@ export default function TaskPicker({ tasks, currentTask, onSelect, onAdd, onDele
       <Pressable style={styles.backdrop} onPress={onClose} />
       <View style={styles.sheet}>
         <View style={styles.handle} />
-        <Text style={styles.title}>Select Task</Text>
+        <View style={styles.titleRow}>
+          <Text style={styles.title}>Select Task</Text>
+          {!isAdding && (
+            <Pressable
+              style={styles.addTopButton}
+              onPress={() => {
+                Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
+                setIsAdding(true);
+              }}
+            >
+              <Feather name="plus" size={16} color="#fff" />
+              <Text style={styles.addTopText}>New Task</Text>
+            </Pressable>
+          )}
+        </View>
+
+        {isAdding && (
+          <View style={styles.addRow}>
+            <TextInput
+              style={styles.input}
+              placeholder="Task name..."
+              placeholderTextColor={Colors.textTertiary}
+              value={newTaskName}
+              onChangeText={setNewTaskName}
+              onSubmitEditing={handleAdd}
+              autoFocus
+              returnKeyType="done"
+            />
+            <Pressable onPress={handleAdd} style={styles.confirmBtn}>
+              <Ionicons name="checkmark" size={22} color={Colors.accent} />
+            </Pressable>
+            <Pressable onPress={() => { setIsAdding(false); setNewTaskName(''); }}>
+              <Ionicons name="close" size={22} color={Colors.textSecondary} />
+            </Pressable>
+          </View>
+        )}
 
         <Pressable
           style={[styles.taskItem, !currentTask && styles.taskItemActive]}
@@ -88,38 +123,6 @@ export default function TaskPicker({ tasks, currentTask, onSelect, onAdd, onDele
             </Pressable>
           )}
         />
-
-        {isAdding ? (
-          <View style={styles.addRow}>
-            <TextInput
-              style={styles.input}
-              placeholder="Task name..."
-              placeholderTextColor={Colors.textTertiary}
-              value={newTaskName}
-              onChangeText={setNewTaskName}
-              onSubmitEditing={handleAdd}
-              autoFocus
-              returnKeyType="done"
-            />
-            <Pressable onPress={handleAdd} style={styles.confirmBtn}>
-              <Ionicons name="checkmark" size={22} color={Colors.accent} />
-            </Pressable>
-            <Pressable onPress={() => { setIsAdding(false); setNewTaskName(''); }}>
-              <Ionicons name="close" size={22} color={Colors.textSecondary} />
-            </Pressable>
-          </View>
-        ) : (
-          <Pressable
-            style={styles.addButton}
-            onPress={() => {
-              Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
-              setIsAdding(true);
-            }}
-          >
-            <Feather name="plus" size={18} color={Colors.accent} />
-            <Text style={styles.addText}>New Task</Text>
-          </Pressable>
-        )}
       </View>
     </View>
   );
@@ -151,11 +154,30 @@ const styles = StyleSheet.create({
     alignSelf: 'center',
     marginBottom: 16,
   },
+  titleRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    marginBottom: 12,
+  },
   title: {
     fontSize: 18,
     fontWeight: '700' as const,
     color: Colors.text,
-    marginBottom: 16,
+  },
+  addTopButton: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    backgroundColor: Colors.accent,
+    paddingHorizontal: 14,
+    paddingVertical: 8,
+    borderRadius: 20,
+  },
+  addTopText: {
+    fontSize: 13,
+    fontWeight: '600' as const,
+    color: '#fff',
   },
   list: {
     maxHeight: 240,
@@ -201,17 +223,5 @@ const styles = StyleSheet.create({
   },
   confirmBtn: {
     padding: 4,
-  },
-  addButton: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 8,
-    padding: 14,
-    marginTop: 8,
-  },
-  addText: {
-    fontSize: 15,
-    color: Colors.accent,
-    fontWeight: '600' as const,
   },
 });
