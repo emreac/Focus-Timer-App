@@ -1,13 +1,13 @@
 import React, { useState } from 'react';
-import { View, Text, StyleSheet, Pressable, Platform } from 'react-native';
+import { View, Text, StyleSheet, Pressable, Platform, ScrollView } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Ionicons, Feather } from '@expo/vector-icons';
 import Animated, {
   useAnimatedStyle,
   withSpring,
-  withTiming,
   useSharedValue,
 } from 'react-native-reanimated';
+import * as Haptics from 'expo-haptics';
 import { router } from 'expo-router';
 import Colors from '@/constants/colors';
 import CircularProgress from '@/components/CircularProgress';
@@ -17,6 +17,19 @@ import { useTimer } from '@/lib/timer-context';
 import { formatDuration, getTodaySessions } from '@/lib/storage';
 
 const AnimatedPressable = Animated.createAnimatedComponent(Pressable);
+
+function QuickTaskCard({ task, isActive, onPress }: { task: any; isActive: boolean; onPress: () => void }) {
+  return (
+    <Pressable
+      style={[styles.quickCard, isActive && { borderColor: task.color, borderWidth: 1.5 }]}
+      onPress={onPress}
+    >
+      <View style={[styles.quickDot, { backgroundColor: task.color }]} />
+      <Text style={styles.quickName} numberOfLines={1}>{task.name}</Text>
+      <Text style={styles.quickTime}>{Math.floor(task.duration / 60)} min</Text>
+    </Pressable>
+  );
+}
 
 export default function TimerScreen() {
   const insets = useSafeAreaInsets();
@@ -34,7 +47,8 @@ export default function TimerScreen() {
     pause,
     reset,
     skip,
-    setCurrentTask,
+    selectTask,
+    startQuickTask,
     addNewTask,
     removeTask,
   } = useTimer();
@@ -62,6 +76,11 @@ export default function TimerScreen() {
     }
   };
 
+  const handleQuickTask = (task: any) => {
+    Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium);
+    startQuickTask(task);
+  };
+
   const topPadding = Platform.OS === 'web' ? 67 : insets.top;
   const accentColor = isBreak ? Colors.breakAccent : Colors.accent;
 
@@ -76,6 +95,7 @@ export default function TimerScreen() {
             <>
               <View style={[styles.taskIndicator, { backgroundColor: currentTask.color }]} />
               <Text style={styles.taskButtonText} numberOfLines={1}>{currentTask.name}</Text>
+              <Text style={styles.taskButtonTime}>{Math.floor(currentTask.duration / 60)}m</Text>
             </>
           ) : (
             <>
@@ -91,6 +111,24 @@ export default function TimerScreen() {
         </Pressable>
       </View>
 
+      {tasks.length > 0 && !isRunning && (
+        <ScrollView
+          horizontal
+          showsHorizontalScrollIndicator={false}
+          style={styles.quickScroll}
+          contentContainerStyle={styles.quickScrollContent}
+        >
+          {tasks.map(task => (
+            <QuickTaskCard
+              key={task.id}
+              task={task}
+              isActive={currentTask?.id === task.id}
+              onPress={() => handleQuickTask(task)}
+            />
+          ))}
+        </ScrollView>
+      )}
+
       <View style={styles.modeRow}>
         <View style={[styles.modePill, { backgroundColor: isBreak ? Colors.breakAccentSoft : Colors.accentSoft }]}>
           <Text style={[styles.modeText, { color: accentColor }]}>{modeLabel}</Text>
@@ -99,7 +137,7 @@ export default function TimerScreen() {
 
       <View style={styles.timerSection}>
         <CircularProgress
-          size={280}
+          size={260}
           strokeWidth={8}
           progress={progress}
           isBreak={isBreak}
@@ -151,7 +189,7 @@ export default function TimerScreen() {
       <TaskPicker
         tasks={tasks}
         currentTask={currentTask}
-        onSelect={setCurrentTask}
+        onSelect={selectTask}
         onAdd={addNewTask}
         onDelete={removeTask}
         visible={showTaskPicker}
@@ -194,9 +232,49 @@ const styles = StyleSheet.create({
     fontWeight: '500' as const,
     flexShrink: 1,
   },
+  taskButtonTime: {
+    fontSize: 12,
+    color: Colors.textTertiary,
+    fontWeight: '600' as const,
+  },
+  quickScroll: {
+    maxHeight: 56,
+    marginBottom: 4,
+  },
+  quickScrollContent: {
+    paddingHorizontal: 20,
+    gap: 10,
+  },
+  quickCard: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    backgroundColor: Colors.surfaceLight,
+    paddingHorizontal: 14,
+    paddingVertical: 10,
+    borderRadius: 14,
+    borderWidth: 1.5,
+    borderColor: 'transparent',
+  },
+  quickDot: {
+    width: 8,
+    height: 8,
+    borderRadius: 4,
+  },
+  quickName: {
+    fontSize: 13,
+    fontWeight: '600' as const,
+    color: Colors.text,
+    maxWidth: 100,
+  },
+  quickTime: {
+    fontSize: 12,
+    color: Colors.textTertiary,
+    fontWeight: '500' as const,
+  },
   modeRow: {
     alignItems: 'center',
-    marginTop: 16,
+    marginTop: 8,
   },
   modePill: {
     paddingHorizontal: 16,
