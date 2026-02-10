@@ -1,5 +1,6 @@
 import React, { useState } from 'react';
-import { View, Text, StyleSheet, Pressable, TextInput, FlatList, Alert, ScrollView } from 'react-native';
+import { View, Text, StyleSheet, Pressable, TextInput, FlatList, Alert, ScrollView, Platform } from 'react-native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Ionicons, Feather } from '@expo/vector-icons';
 import * as Haptics from 'expo-haptics';
 import Colors from '@/constants/colors';
@@ -16,9 +17,12 @@ interface TaskPickerProps {
 }
 
 export default function TaskPicker({ tasks, currentTask, onSelect, onAdd, onDelete, visible, onClose }: TaskPickerProps) {
+  const insets = useSafeAreaInsets();
   const [newTaskName, setNewTaskName] = useState('');
   const [newTaskDuration, setNewTaskDuration] = useState(25 * 60);
   const [isAdding, setIsAdding] = useState(false);
+
+  const bottomPadding = Platform.OS === 'web' ? 84 : insets.bottom + 60;
 
   if (!visible) return null;
 
@@ -57,7 +61,7 @@ export default function TaskPicker({ tasks, currentTask, onSelect, onAdd, onDele
   return (
     <View style={styles.overlay}>
       <Pressable style={styles.backdrop} onPress={resetAndClose} />
-      <View style={styles.sheet}>
+      <View style={[styles.sheet, { paddingBottom: bottomPadding }]}>
         <View style={styles.handle} />
         <View style={styles.titleRow}>
           <Text style={styles.title}>Select Task</Text>
@@ -185,7 +189,6 @@ const styles = StyleSheet.create({
     borderTopLeftRadius: 24,
     borderTopRightRadius: 24,
     padding: 20,
-    paddingBottom: 40,
     maxHeight: '70%',
   },
   handle: {
