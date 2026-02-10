@@ -1,5 +1,6 @@
 import React, { createContext, useContext, useState, useCallback, useRef, useEffect, useMemo, ReactNode } from 'react';
 import * as Haptics from 'expo-haptics';
+import { playAlarm, stopAlarm } from './alarm';
 import {
   TimerSettings,
   FocusSession,
@@ -30,15 +31,18 @@ interface TimerContextValue {
   settings: TimerSettings;
   formattedTime: string;
   progress: number;
+  customDuration: number | null;
   start: () => void;
   pause: () => void;
   reset: () => void;
   skip: () => void;
-  setCurrentTask: (task: TaskItem | null) => void;
-  addNewTask: (name: string) => Promise<TaskItem>;
+  selectTask: (task: TaskItem | null) => void;
+  startQuickTask: (task: TaskItem) => void;
+  addNewTask: (name: string, duration: number) => Promise<TaskItem>;
   removeTask: (id: string) => Promise<void>;
   updateSettings: (settings: TimerSettings) => Promise<void>;
   refreshData: () => Promise<void>;
+  setCustomDuration: (duration: number | null) => void;
 }
 
 const TimerContext = createContext<TimerContextValue | null>(null);
@@ -52,24 +56,32 @@ export function TimerProvider({ children }: { children: ReactNode }) {
   const [currentTask, setCurrentTask] = useState<TaskItem | null>(null);
   const [tasks, setTasks] = useState<TaskItem[]>([]);
   const [sessions, setSessions] = useState<FocusSession[]>([]);
+  const [customDuration, setCustomDuration] = useState<number | null>(null);
   const intervalRef = useRef<ReturnType<typeof setInterval> | null>(null);
   const settingsRef = useRef(settings);
   const modeRef = useRef(mode);
   const completedRef = useRef(completedSessions);
   const currentTaskRef = useRef(currentTask);
+  const customDurationRef = useRef(customDuration);
 
   useEffect(() => { settingsRef.current = settings; }, [settings]);
   useEffect(() => { modeRef.current = mode; }, [mode]);
   useEffect(() => { completedRef.current = completedSessions; }, [completedSessions]);
   useEffect(() => { currentTaskRef.current = currentTask; }, [currentTask]);
+  useEffect(() => { customDurationRef.current = customDuration; }, [customDuration]);
+
+  const getFocusDuration = useCallback(() => {
+    if (customDuration) return customDuration;
+    return settings.focusDuration;
+  }, [customDuration, settings.focusDuration]);
 
   const totalTime = useMemo(() => {
     switch (mode) {
-      case 'focus': return settings.focusDuration;
+      case 'focus': return customDuration || settings.focusDuration;
       case 'shortBreak': return settings.shortBreakDuration;
       case 'longBreak': return settings.longBreakDuration;
     }
-  }, [mode, settings]);
+  }, [mode, settings, customDuration]);
 
   const progress = totalTime > 0 ? 1 - (timeRemaining / totalTime) : 0;
   const formattedTime = formatTime(timeRemaining);
@@ -94,14 +106,17 @@ export function TimerProvider({ children }: { children: ReactNode }) {
     const currentMode = modeRef.current;
     const currentSettings = settingsRef.current;
     const task = currentTaskRef.current;
+    const custDur = customDurationRef.current;
 
     Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
+    playAlarm();
 
     if (currentMode === 'focus') {
+      const sessionDuration = custDur || currentSettings.focusDuration;
       const session: FocusSession = {
         id: Date.now().toString() + Math.random().toString(36).substr(2, 9),
         taskName: task?.name || 'Focus',
-        duration: currentSettings.focusDuration,
+        duration: sessionDuration,
         completedAt: Date.now(),
         type: 'focus',
       };
@@ -109,7 +124,7 @@ export function TimerProvider({ children }: { children: ReactNode }) {
 
       if (task) {
         await updateTask(task.id, {
-          totalFocusTime: task.totalFocusTime + currentSettings.focusDuration,
+          totalFocusTime: task.totalFocusTime + sessionDuration,
           sessionsCompleted: task.sessionsCompleted + 1,
         });
       }
@@ -128,7 +143,8 @@ export function TimerProvider({ children }: { children: ReactNode }) {
       await refreshData();
     } else {
       setMode('focus');
-      setTimeRemaining(currentSettings.focusDuration);
+      const focusDur = custDur || currentSettings.focusDuration;
+      setTimeRemaining(focusDur);
       setIsRunning(currentSettings.autoStartFocus);
     }
   }, [refreshData]);
@@ -158,6 +174,7 @@ export function TimerProvider({ children }: { children: ReactNode }) {
 
   const start = useCallback(() => {
     Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium);
+    stopAlarm();
     setIsRunning(true);
   }, []);
 
@@ -168,12 +185,14 @@ export function TimerProvider({ children }: { children: ReactNode }) {
 
   const reset = useCallback(() => {
     Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
+    stopAlarm();
     setIsRunning(false);
     setTimeRemaining(totalTime);
   }, [totalTime]);
 
   const skip = useCallback(() => {
     Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium);
+    stopAlarm();
     setIsRunning(false);
     if (mode === 'focus') {
       const isLongBreak = (completedSessions + 1) % settings.sessionsBeforeLongBreak === 0;
@@ -181,12 +200,41 @@ export function TimerProvider({ children }: { children: ReactNode }) {
       setTimeRemaining(isLongBreak ? settings.longBreakDuration : settings.shortBreakDuration);
     } else {
       setMode('focus');
-      setTimeRemaining(settings.focusDuration);
+      setTimeRemaining(customDuration || settings.focusDuration);
     }
-  }, [mode, completedSessions, settings]);
+  }, [mode, completedSessions, settings, customDuration]);
 
-  const addNewTask = useCallback(async (name: string) => {
-    const task = await storageAddTask(name);
+  const selectTask = useCallback((task: TaskItem | null) => {
+    stopAlarm();
+    setCurrentTask(task);
+    if (task) {
+      setCustomDuration(task.duration);
+      if (!isRunning && mode === 'focus') {
+        setTimeRemaining(task.duration);
+      }
+    } else {
+      setCustomDuration(null);
+      if (!isRunning && mode === 'focus') {
+        setTimeRemaining(settings.focusDuration);
+      }
+    }
+  }, [isRunning, mode, settings.focusDuration]);
+
+  const startQuickTask = useCallback((task: TaskItem) => {
+    stopAlarm();
+    setCurrentTask(task);
+    setCustomDuration(task.duration);
+    setMode('focus');
+    setTimeRemaining(task.duration);
+    setIsRunning(false);
+    setTimeout(() => {
+      Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium);
+      setIsRunning(true);
+    }, 100);
+  }, []);
+
+  const addNewTask = useCallback(async (name: string, duration: number) => {
+    const task = await storageAddTask(name, duration);
     setTasks(prev => [...prev, task]);
     return task;
   }, []);
@@ -194,18 +242,21 @@ export function TimerProvider({ children }: { children: ReactNode }) {
   const removeTask = useCallback(async (id: string) => {
     await storageDeleteTask(id);
     setTasks(prev => prev.filter(t => t.id !== id));
-    if (currentTask?.id === id) setCurrentTask(null);
+    if (currentTask?.id === id) {
+      setCurrentTask(null);
+      setCustomDuration(null);
+    }
   }, [currentTask]);
 
   const updateSettingsHandler = useCallback(async (newSettings: TimerSettings) => {
     await saveSettings(newSettings);
     setSettings(newSettings);
-    if (!isRunning) {
+    if (!isRunning && !customDuration) {
       if (mode === 'focus') setTimeRemaining(newSettings.focusDuration);
       else if (mode === 'shortBreak') setTimeRemaining(newSettings.shortBreakDuration);
       else setTimeRemaining(newSettings.longBreakDuration);
     }
-  }, [isRunning, mode]);
+  }, [isRunning, mode, customDuration]);
 
   const value = useMemo(() => ({
     timeRemaining,
@@ -219,16 +270,19 @@ export function TimerProvider({ children }: { children: ReactNode }) {
     settings,
     formattedTime,
     progress,
+    customDuration,
     start,
     pause,
     reset,
     skip,
-    setCurrentTask,
+    selectTask,
+    startQuickTask,
     addNewTask,
     removeTask,
     updateSettings: updateSettingsHandler,
     refreshData,
-  }), [timeRemaining, totalTime, isRunning, mode, completedSessions, currentTask, tasks, sessions, settings, formattedTime, progress, start, pause, reset, skip, addNewTask, removeTask, updateSettingsHandler, refreshData]);
+    setCustomDuration,
+  }), [timeRemaining, totalTime, isRunning, mode, completedSessions, currentTask, tasks, sessions, settings, formattedTime, progress, customDuration, start, pause, reset, skip, selectTask, startQuickTask, addNewTask, removeTask, updateSettingsHandler, refreshData]);
 
   return (
     <TimerContext.Provider value={value}>
