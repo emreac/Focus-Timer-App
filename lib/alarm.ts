@@ -1,9 +1,9 @@
-import { Audio } from 'expo-av';
 import { Platform } from 'react-native';
 
-let alarmSound: Audio.Sound | null = null;
+let audioElement: any = null;
+let nativeSound: any = null;
 
-async function generateAlarmBuffer(): Promise<string> {
+function generateAlarmDataUri(): string {
   const sampleRate = 44100;
   const durationSec = 2;
   const numSamples = sampleRate * durationSec;
@@ -68,40 +68,50 @@ async function generateAlarmBuffer(): Promise<string> {
 
 export async function playAlarm(): Promise<void> {
   try {
-    await Audio.setAudioModeAsync({
-      playsInSilentModeIOS: true,
-      staysActiveInBackground: false,
-    });
+    const dataUri = generateAlarmDataUri();
 
-    if (alarmSound) {
-      await alarmSound.unloadAsync();
-      alarmSound = null;
-    }
+    if (Platform.OS === 'web') {
+      stopAlarm();
+      audioElement = new Audio(dataUri);
+      audioElement.volume = 1.0;
+      audioElement.play().catch(() => {});
+    } else {
+      const { Audio } = require('expo-av');
+      await Audio.setAudioModeAsync({ playsInSilentModeIOS: true });
 
-    const dataUri = await generateAlarmBuffer();
-    const { sound } = await Audio.Sound.createAsync(
-      { uri: dataUri },
-      { shouldPlay: true, volume: 1.0 }
-    );
-    alarmSound = sound;
-
-    sound.setOnPlaybackStatusUpdate((status) => {
-      if (status.isLoaded && status.didJustFinish) {
-        sound.unloadAsync();
-        alarmSound = null;
+      if (nativeSound) {
+        try { await nativeSound.unloadAsync(); } catch {}
+        nativeSound = null;
       }
-    });
+
+      const { sound } = await Audio.Sound.createAsync(
+        { uri: dataUri },
+        { shouldPlay: true, volume: 1.0 }
+      );
+      nativeSound = sound;
+      sound.setOnPlaybackStatusUpdate((status: any) => {
+        if (status.isLoaded && status.didJustFinish) {
+          sound.unloadAsync();
+          nativeSound = null;
+        }
+      });
+    }
   } catch (e) {
     console.warn('Could not play alarm:', e);
   }
 }
 
 export async function stopAlarm(): Promise<void> {
-  if (alarmSound) {
-    try {
-      await alarmSound.stopAsync();
-      await alarmSound.unloadAsync();
-    } catch {}
-    alarmSound = null;
-  }
+  try {
+    if (Platform.OS === 'web') {
+      if (audioElement) {
+        audioElement.pause();
+        audioElement = null;
+      }
+    } else if (nativeSound) {
+      await nativeSound.stopAsync();
+      await nativeSound.unloadAsync();
+      nativeSound = null;
+    }
+  } catch {}
 }
