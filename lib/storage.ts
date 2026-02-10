@@ -12,6 +12,7 @@ export interface TaskItem {
   id: string;
   name: string;
   color: string;
+  duration: number;
   totalFocusTime: number;
   sessionsCompleted: number;
 }
@@ -40,6 +41,19 @@ export const DEFAULT_SETTINGS: TimerSettings = {
   autoStartFocus: false,
 };
 
+export const DURATION_PRESETS = [
+  { label: '5 min', value: 5 * 60 },
+  { label: '10 min', value: 10 * 60 },
+  { label: '15 min', value: 15 * 60 },
+  { label: '20 min', value: 20 * 60 },
+  { label: '25 min', value: 25 * 60 },
+  { label: '30 min', value: 30 * 60 },
+  { label: '45 min', value: 45 * 60 },
+  { label: '60 min', value: 60 * 60 },
+  { label: '90 min', value: 90 * 60 },
+  { label: '120 min', value: 120 * 60 },
+];
+
 const TASK_COLORS = [
   '#FF6B4A', '#4ECDC4', '#A78BFA', '#F59E0B',
   '#EC4899', '#10B981', '#3B82F6', '#EF4444',
@@ -59,16 +73,19 @@ export async function addSession(session: FocusSession): Promise<void> {
 
 export async function getTasks(): Promise<TaskItem[]> {
   const raw = await AsyncStorage.getItem(KEYS.TASKS);
-  return raw ? JSON.parse(raw) : [];
+  if (!raw) return [];
+  const tasks: TaskItem[] = JSON.parse(raw);
+  return tasks.map(t => ({ ...t, duration: t.duration || 25 * 60 }));
 }
 
-export async function addTask(name: string): Promise<TaskItem> {
+export async function addTask(name: string, duration: number): Promise<TaskItem> {
   const tasks = await getTasks();
   const colorIndex = tasks.length % TASK_COLORS.length;
   const task: TaskItem = {
     id: Date.now().toString() + Math.random().toString(36).substr(2, 9),
     name,
     color: TASK_COLORS[colorIndex],
+    duration,
     totalFocusTime: 0,
     sessionsCompleted: 0,
   };
